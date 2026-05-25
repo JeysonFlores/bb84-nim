@@ -1,8 +1,13 @@
 import
-  std/[random, options, unittest]
+  std/[random, options, unittest, sugar]
 
 import bb84pkg/core
 import testing_channels
+
+
+proc myCustomHook(qc: TestingQuantumChannel,
+    cc: TestingClassicalChannel, msg: var Message): void =
+  echo "hola"
 
 
 test "Sender logic flow":
@@ -10,5 +15,6 @@ test "Sender logic flow":
   let classicalChannel = TestingClassicalChannel(msgLength: 10)
   var msg = some(Message(bits: @[false, false, true, true, false, false, false,
       true, true, false]))
-  BB84.start(actor = Actor.Sender, quantumChannel = quantumChannel,
+  var protocol = BB84.newAsSender(quantumChannel = quantumChannel,
     classicalChannel = classicalChannel, msg = msg)
+  protocol.sBasesConfirmed = myCustomHook
