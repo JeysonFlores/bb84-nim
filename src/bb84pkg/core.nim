@@ -1,47 +1,43 @@
 import std/[random, sequtils, sugar, options]
 
+type
+  BB84* = object
 
 type
   BB84Error* = object of CatchableError
+  BB84_NoMessageError* = object of BB84Error
   BB84_InvalidBitValueError* = object of BB84Error
   BB84_ErrorThresholdExceededError* = object of BB84Error
 
 type
   Bit* = bool
   Basis* = enum
-    Plus = "+"
-    Minus = "-"
-    Zero = "0"
-    One = "1"
+    Plus, Minus, Zero, One
   Qubit* = ref object
-    basis: Basis
-    value: Bit
+    basis*: Basis
+    value*: Bit
 
 type
-  Sender* = object of RootObj
-    stored_bits: seq[Bit]
-    stored_bases: seq[Basis]
-    sifted_bits: seq[Bit]
-    final_key: seq[Bit]
-  Receiver* = object of RootObj
-    received_bases: seq[Basis]
-    received_qubits: seq[Qubit]
-
-type
-  PhysicalChannel* = concept e
-    e.sendQubit(q: Qubit): void
-    e.receiveQubit(): Qubit
-    e.sendQubitStream(qs: seq[Qubit]): void
-    e.receiveQubitStream(): seq[Qubit]
-
-    e.receiveBitStream(): seq[Option[Bit]]
-    e.sendBitStream(data: seq[Option[Bit]]): void
-
-    e.receiveBasisStream(): seq[Basis]
-    e.sendBasisStream(bs: seq[Basis]): void
-
-    e.receiveBoolStream(): seq[bool]
-    e.sendBoolStream(bs: seq[bool]): void
+  Actor* = enum
+    Sender,
+    Receiver,
+  Message* = object of RootObj
+    bits*: seq[Bit]
+    bases*: Option[seq[Basis]]
+    siftedBits*: Option[seq[Bit]]
+    finalKey*: Option[seq[Bit]]
+  QuantumChannel* = concept c
+    c.sendQubit(Qubit)
+    c.receiveQubit() is Qubit
+    c.sendQubitStream(seq[Qubit])
+    c.receiveQubitStream() is seq[Qubit]
+  ClassicalChannel* = concept c
+    c.receiveBitStream() is seq[Option[Bit]]
+    c.sendBitStream(seq[Option[Bit]])
+    c.receiveBasisStream() is seq[Basis]
+    c.sendBasisStream(seq[Basis])
+    c.receiveBoolStream() is seq[bool]
+    c.sendBoolStream(seq[bool])
 
 
 converter intToBit*(x: int): Bit =
@@ -49,58 +45,66 @@ converter intToBit*(x: int): Bit =
     raise newException(BB84_InvalidBitValueError, "Value must be 0 or 1")
   x == 1
 
-const basisOptions* = [Basis.Plus, Basis.Zero, Basis.Minus, Basis.One]
+
+const basisOptions = [Basis.Plus, Basis.Minus, Basis.Zero, Basis.One]
 proc getRandomBasis*(): Basis =
   basisOptions[rand(0..3)]
 
-proc senderStart*(sender: Sender, channel: PhysicalChannel, data: seq[Bit]) =
-  let quantumData = data.map(b => Qubit(basis: getRandomBasis(), value: b))
-  sender.stored_bases = quantumData.map(q => q.basis)
-  sender.stored_bits = data
 
-  channel.sendQubitStream(quantumData)
-  let receiverBasis = channel.receiveBasisStream()
+proc senderStart*(_: typedesc[BB84]; quantumChannel: QuantumChannel;
+    classicalChannel: ClassicalChannel; msg: var Message) =
+  let quantumData = msg.bits.map(b => Qubit(basis: getRandomBasis(), value: b))
+  msg.bases = some(quantumData.map(q => q.basis))
+
+  quantumChannel.sendQubitStream(quantumData)
+  let receiverBasis = classicalChannel.receiveBasisStream()
 
   let sharedBasisByIndex = collect:
     for index, basis in receiverBasis:
-      sender.stored_bases[index] == basis
+      msg.bases.get()[index] == basis
 
-  channel.sendBoolStream(sharedBasisByIndex)
+  classicalChannel.sendBoolStream(sharedBasisByIndex)
 
-  sender.sifted_bits = collect:
+  let siftedBits = collect:
     for index, basisMatches in sharedBasisByIndex:
       if basisMatches:
-        sender.stored_bits[index]
+        msg.bits[index]
 
-  let receiverSampleBits = channel.receiveBitStream()
+  msg.siftedBits = some(siftedBits)
 
-  var sampleIndexes = @[]
+
+  let receiverSampleBits = classicalChannel.receiveBitStream()
+
+  var sampleIndexes: seq[int] = @[]
   let errorBits = collect:
     for index, sampleBit in receiverSampleBits:
-      case sampleBit:
-        of Some(bit):
-          sampleIndexes.add(index)
-          some(bit == sender.sifted_bits[index])
-        of None():
-          none()
+      if sampleBit.isSome():
+        sampleIndexes.add(index)
+        some(sampleBit.get() == msg.siftedBits.get()[index])
+      else:
+        none(bool)
 
-  let errorRate = errorBits.count(bit => bit == some(false)) /
+  let errorRate = errorBits.countIt(it == some(false)) /
           sampleIndexes.len
 
   if (errorRate >= 0.11):
     raise newException(BB84_ErrorThresholdExceededError, "Error rate is too high")
 
-  for index, bit in sender.sifted_bits:
+  msg.finalKey = some(newSeq[Bit]())
+  for index, bit in msg.siftedBits.get():
     if not (index in sampleIndexes):
-      sender.final_key.add(bit)
+      msg.finalKey.get().add(bit)
 
 
-
-
-
-
-
-
+proc start*(_: typedesc[BB84]; actor: Actor; quantumChannel: QuantumChannel;
+    classicalChannel: ClassicalChannel; msg: var Option[Message]) =
+  case actor:
+    of Actor.Sender:
+      if msg.isNone:
+        raise newException(BB84_NoMessageError, "No message provided for sender")
+      BB84.senderStart(quantumChannel, classicalChannel, msg.get())
+    of Actor.Receiver:
+      discard
 
 
 
