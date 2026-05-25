@@ -1,7 +1,7 @@
 import
   std/[random, options, unittest, sugar]
 
-import bb84pkg/core
+import bb84pkg/core/[datatypes, entities, errors, hooks, bb84protocol]
 import testing_channels
 
 

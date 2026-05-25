@@ -1,7 +1,7 @@
 
 import std/[random, unittest]
 
-import bb84pkg/core
+import bb84pkg/core/[datatypes, errors]
 
 test "Bit conversion from int":
   check intToBit(0) == false

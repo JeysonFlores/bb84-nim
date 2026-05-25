@@ -1,6 +1,6 @@
 import std/[random, options]
 
-import bb84pkg/core
+import bb84pkg/core/[datatypes, errors]
 
 
 type
